@@ -1329,3 +1329,29 @@ class TestPlaintextUrlCredentials(unittest.TestCase):
             a={"image": "nginx", "ports": ["80:80"], "network_mode": "service:b"},
             b={"image": "postgres:16", "network_mode": "service:a", "environment": {"POSTGRES_PASSWORD": "secret"}},
         ), [])
+
+    def test_network_mode_service_inherits_host_network_exposure(self):
+        self.assertEqual(self._chains(
+            proxy={"image": "nginx", "network_mode": "host"},
+            worker={"image": "worker:1", "network_mode": "service:proxy", "privileged": True},
+        ), [("chain-exposed-escape-path", ["worker"])])
+
+    def test_network_mode_service_inherits_host_network_transitively(self):
+        self.assertEqual(self._chains(
+            a={"image": "nginx", "network_mode": "host"},
+            b={"image": "sidecar:1", "network_mode": "service:a"},
+            c={"image": "worker:1", "network_mode": "service:b", "privileged": True},
+        ), [("chain-exposed-escape-path", ["c"])])
+
+    def test_network_mode_service_loopback_port_stays_private(self):
+        self.assertEqual(self._chains(
+            web={"image": "nginx", "ports": ["127.0.0.1:8080:80"]},
+            worker={"image": "worker:1", "network_mode": "service:web", "privileged": True},
+        ), [])
+
+    def test_network_mode_service_exposure_cycle_and_missing_target(self):
+        self.assertEqual(self._chains(
+            a={"image": "worker:1", "network_mode": "service:b", "privileged": True},
+            b={"image": "worker:2", "network_mode": "service:a"},
+            c={"image": "worker:3", "network_mode": "service:missing", "privileged": True},
+        ), [])

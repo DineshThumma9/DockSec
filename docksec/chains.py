@@ -393,26 +393,47 @@ def detect(compose_data: Optional[Dict], findings: Optional[List[Dict]] = None) 
 
     # network_mode "container:<name>" is intentionally left unresolved because
     # external container namespaces aren't defined in the compose file.
+    def _service_network_target(config: Dict) -> Optional[str]:
+        mode = config.get("network_mode")
+        if isinstance(mode, str):
+            stripped = mode.strip()
+            if stripped.startswith("service:"):
+                return stripped.split(":", 1)[1].strip()
+        return None
+
     def _resolve_networks(service_name: str, seen: set) -> set:
         if service_name in seen or service_name not in view:
             return set()
         seen.add(service_name)
-        mode = view[service_name]["config"].get("network_mode")
-        if isinstance(mode, str):
-            stripped = mode.strip()
-            if stripped.startswith("service:"):
-                target = stripped.split(":", 1)[1].strip()
-                return _resolve_networks(target, seen)
+        target = _service_network_target(view[service_name]["config"])
+        if target is not None:
+            return _resolve_networks(target, seen)
         return view[service_name]["networks"]
 
+    def _inherits_host_network(service_name: str, seen: set) -> bool:
+        if service_name in seen or service_name not in view:
+            return False
+        seen.add(service_name)
+        config = view[service_name]["config"]
+        if config.get("network_mode") == "host":
+            return True
+        target = _service_network_target(config)
+        if target is not None:
+            return _inherits_host_network(target, seen)
+        return False
+
     resolved_networks: Dict[str, set] = {}
+    resolved_host_network: Dict[str, bool] = {}
     for name, data in view.items():
-        mode = data["config"].get("network_mode")
-        if isinstance(mode, str) and mode.strip().startswith("service:"):
-            target = mode.strip().split(":", 1)[1].strip()
+        target = _service_network_target(data["config"])
+        if target is not None:
             resolved_networks[name] = set(_resolve_networks(target, {name}))
+            if _inherits_host_network(target, {name}):
+                resolved_host_network[name] = True
     for name, networks in resolved_networks.items():
         view[name]["networks"] = networks
+    for name in resolved_host_network:
+        view[name]["internet_facing"] = True
 
     chains: List[Dict] = []
 
